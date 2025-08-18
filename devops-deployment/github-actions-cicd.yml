@@ -1,0 +1,125 @@
+# CI/CD Pipeline for FastAPI and React with Docker
+# Source: setting-up-ci-cd-with-github-actions.md
+# Description: GitHub Actions workflow for FastAPI backend and React frontend
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    
+    steps:
+      # Checkout the repository code
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      # Set up Docker Buildx for advanced Docker features
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+      
+      # Build FastAPI Backend
+      - name: Build FastAPI Docker Image
+        run: |
+          cd backend
+          docker build -t fastapi-app:latest .
+      
+      # Run Backend Tests
+      - name: Run FastAPI Tests
+        run: |
+          cd backend
+          docker run --rm fastapi-app:latest pytest
+      
+      # Build React Frontend
+      - name: Build React Docker Image
+        run: |
+          cd frontend
+          docker build -t react-app:latest .
+      
+      # Run Frontend Tests
+      - name: Run React Tests
+        run: |
+          cd frontend
+          docker run --rm react-app:latest npm test -- --coverage --silent
+      
+      # Login to Docker Hub (only on main branch)
+      - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v2
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      
+      # Tag and Push FastAPI Image to Docker Hub
+      - name: Tag and Push FastAPI Image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker tag fastapi-app:latest ${{ secrets.DOCKER_USERNAME }}/fastapi-app:latest
+          docker tag fastapi-app:latest ${{ secrets.DOCKER_USERNAME }}/fastapi-app:${{ github.sha }}
+          docker push ${{ secrets.DOCKER_USERNAME }}/fastapi-app:latest
+          docker push ${{ secrets.DOCKER_USERNAME }}/fastapi-app:${{ github.sha }}
+      
+      # Tag and Push React Image to Docker Hub
+      - name: Tag and Push React Image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          docker tag react-app:latest ${{ secrets.DOCKER_USERNAME }}/react-app:latest
+          docker tag react-app:latest ${{ secrets.DOCKER_USERNAME }}/react-app:${{ github.sha }}
+          docker push ${{ secrets.DOCKER_USERNAME }}/react-app:latest
+          docker push ${{ secrets.DOCKER_USERNAME }}/react-app:${{ github.sha }}
+      
+      # Optional: Deploy to production server
+      - name: Deploy to Production
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "🚀 Deploying to production..."
+          # Add your deployment commands here
+          # Example: SSH into server and pull latest images
+          # ssh user@server "docker pull ${{ secrets.DOCKER_USERNAME }}/fastapi-app:latest"
+          # ssh user@server "docker pull ${{ secrets.DOCKER_USERNAME }}/react-app:latest"
+          # ssh user@server "docker-compose up -d"
+
+  # Security scanning job
+  security-scan:
+    runs-on: ubuntu-latest
+    needs: build-and-deploy
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'fastapi-app:latest'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+      
+      - name: Upload Trivy scan results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v2
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  # Notification job
+  notify:
+    runs-on: ubuntu-latest
+    needs: [build-and-deploy, security-scan]
+    if: always()
+    
+    steps:
+      - name: Notify on success
+        if: needs.build-and-deploy.result == 'success'
+        run: |
+          echo "✅ CI/CD Pipeline completed successfully!"
+          # Add notification logic here (Slack, Discord, email, etc.)
+      
+      - name: Notify on failure
+        if: needs.build-and-deploy.result == 'failure'
+        run: |
+          echo "❌ CI/CD Pipeline failed!"
+          # Add failure notification logic here
